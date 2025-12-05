@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>中大租屋通 (JSON版)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; -webkit-tap-highlight-color: transparent; background-color: #f9fafb; }
+        .page-section { display: none; height: 100vh; width: 100%; position: relative; overflow-y: auto; padding-bottom: 80px; }
+        .page-active { display: block; }
+        #map { height: 100%; width: 100%; z-index: 1; }
+        .custom-div-icon { background: transparent; border: none; }
+        .marker-pin { width: 40px; height: 40px; border-radius: 50% 50% 50% 0; background: #ea580c; position: absolute; transform: rotate(-45deg); left: 50%; top: 50%; margin: -20px 0 0 -20px; box-shadow: 0 3px 5px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center; }
+        .marker-pin i { transform: rotate(45deg); color: white; font-size: 16px; }
+        /* Modal Animation */
+        #detail-modal { transition: transform 0.3s ease-in-out; }
+        .modal-hidden { transform: translateY(100%); }
+        .modal-visible { transform: translateY(0); }
+    </style>
+</head>
+<body class="h-screen w-screen overflow-hidden text-gray-800 flex flex-col">
+
+    <!-- 頁面 1: 地圖找房 -->
+    <div id="page-map" class="page-section page-active flex flex-col !pb-0">
+        <!-- 頂部搜尋條 -->
+        <div class="absolute top-4 left-4 right-4 z-[400] flex gap-2">
+            <div class="bg-white flex-1 rounded-xl shadow-lg flex items-center px-4 py-3">
+                <i class="fas fa-search text-gray-400 mr-2"></i>
+                <input type="text" id="search-input" placeholder="搜尋路段 (JSON 搜尋)" class="flex-1 outline-none text-sm" oninput="filterByText(this.value)">
+            </div>
+            <button onclick="toggleFilter()" class="bg-white w-12 rounded-xl shadow-lg text-orange-600"><i class="fas fa-filter"></i></button>
+        </div>
+        
+        <!-- 篩選選單 -->
+        <div id="filter-menu" class="hidden absolute top-20 right-4 bg-white p-3 rounded-xl shadow-xl z-[400] w-40 flex flex-col gap-2">
+            <button onclick="filterType('all')" class="text-left px-2 py-1 hover:bg-orange-50 rounded text-sm font-bold text-orange-600">顯示全部</button>
+            <button onclick="filterType('獨立套房')" class="text-left px-2 py-1 hover:bg-gray-50 rounded text-sm">獨立套房</button>
+            <button onclick="filterType('分租雅房')" class="text-left px-2 py-1 hover:bg-gray-50 rounded text-sm">分租雅房</button>
+        </div>
+
+        <div id="map" class="flex-1"></div>
+    </div>
+
+    <!-- 頁面 2: 列表模式 (JSON 展示) -->
+    <div id="page-list" class="page-section bg-gray-50 p-4 pt-6">
+        <h2 class="text-2xl font-bold mb-4 px-2">房源列表</h2>
+        <div id="json-list-container" class="space-y-4">
+            <!-- 這裡會用 JS 把 JSON 資料印出來 -->
+        </div>
+    </div>
+
+    <!-- 頁面 3: 我的收藏 (LocalStorage) -->
+    <div id="page-fav" class="page-section bg-gray-50 p-4 pt-6">
+        <h2 class="text-2xl font-bold mb-4 px-2">我的收藏</h2>
+        <div id="fav-list-container" class="space-y-4">
+            <p class="text-gray-400 text-center mt-10">暫無收藏</p>
+        </div>
+    </div>
+
+    <!-- 底部導航 -->
+    <nav class="fixed bottom-0 w-full h-16 bg-white border-t border-gray-200 flex justify-around items-center z-50">
+        <button onclick="switchPage('map')" class="nav-btn active text-orange-600 flex flex-col items-center gap-1 w-full"><i class="fas fa-map-marked-alt text-xl"></i><span class="text-[10px]">地圖</span></button>
+        <button onclick="switchPage('list')" class="nav-btn text-gray-400 flex flex-col items-center gap-1 w-full"><i class="fas fa-list text-xl"></i><span class="text-[10px]">列表</span></button>
+        <button onclick="switchPage('fav')" class="nav-btn text-gray-400 flex flex-col items-center gap-1 w-full"><i class="fas fa-heart text-xl"></i><span class="text-[10px]">收藏</span></button>
+    </nav>
+
+    <!-- 詳情 Modal -->
+    <div id="detail-modal" class="fixed inset-0 z-[1000] bg-white modal-hidden flex flex-col h-full w-full">
+        <div class="relative h-64 bg-gray-200 shrink-0">
+            <img id="m-img" src="" class="w-full h-full object-cover">
+            <button onclick="closeModal()" class="absolute top-4 left-4 w-10 h-10 bg-white/80 rounded-full flex items-center justify-center shadow-lg"><i class="fas fa-arrow-left"></i></button>
+            <button onclick="toggleFav()" class="absolute top-4 right-4 w-10 h-10 bg-white/80 rounded-full flex items-center justify-center shadow-lg"><i id="m-fav-icon" class="far fa-heart text-red-500"></i></button>
+            <div class="absolute bottom-0 w-full bg-gradient-to-t from-black/70 to-transparent p-4 pt-10">
+                <h2 id="m-title" class="text-2xl font-bold text-white"></h2>
+                <p id="m-addr" class="text-white/90 text-sm"><i class="fas fa-map-marker-alt"></i> <span></span></p>
+            </div>
+        </div>
+        <div class="p-5 flex-1 overflow-y-auto">
+            <div class="flex justify-between items-end mb-4">
+                <span id="m-type" class="bg-blue-100 text-blue-800 text-xs px-2 py-1 rounded"></span>
+                <span id="m-price" class="text-2xl font-bold text-orange-600"></span>
+            </div>
+            <div id="m-tags" class="flex flex-wrap gap-2 mb-6"></div>
+            
+            <hr class="border-gray-100 mb-4">
+            
+            <h3 class="font-bold mb-2">私人備忘錄 (僅存在手機)</h3>
+            <textarea id="m-note" class="w-full bg-gray-50 p-3 rounded-xl border text-sm h-24 resize-none" placeholder="在這裡寫下看房筆記..."></textarea>
+            <button onclick="saveNote()" class="mt-2 bg-gray-800 text-white text-xs px-3 py-1.5 rounded">儲存筆記</button>
+        </div>
+        <div class="p-4 border-t">
+            <button onclick="alert('開啟撥號介面...')" class="w-full bg-orange-600 text-white py-3 rounded-xl font-bold shadow-lg">聯絡房東</button>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        //  資料區：請把您的 JSON 內容貼在下方中括號內
+        // ==========================================
+        const myJsonData = [
+            {
+                "id": 1,
+                "title": "後門大套房",
+                "price": "6500",
+                "type": "獨立套房",
+                "lat": 24.9665,
+                "lng": 121.1925,
+                "addr": "中央路200巷",
+                "tags": ["陽台", "電梯"],
+                "img": "https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=600"
+            },
+            {
+                "id": 2,
+                "title": "宵夜街雅房",
+                "price": "3500",
+                "type": "分租雅房",
+                "lat": 24.9695,
+                "lng": 121.1985,
+                "addr": "五興路331巷",
+                "tags": ["近超商", "包水費"],
+                "img": "https://images.unsplash.com/photo-1598928506311-c55ded91a20c?w=600"
+            },
+            {
+                "id": 3,
+                "title": "正門全新電梯",
+                "price": "8000",
+                "type": "獨立套房",
+                "lat": 24.9705,
+                "lng": 121.1935,
+                "addr": "中大路",
+                "tags": ["全新", "管理員"],
+                "img": "https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?w=600"
+            }
+            // ... 繼續貼上您的資料
+        ];
+        // ==========================================
+
+        const NCU_LAT = 24.9682, NCU_LNG = 121.1954;
+        let map;
+        let mapMarkers = [];
+        let currentId = null;
+        let favorites = JSON.parse(localStorage.getItem('ncu_favs_json')) || [];
+        let notes = JSON.parse(localStorage.getItem('ncu_notes')) || {};
+
+        document.addEventListener('DOMContentLoaded', () => {
+            initMap();
+            renderList(myJsonData); // 渲染列表頁
+            updateFavList();        // 渲染收藏頁
+        });
+
+        // --- 地圖與標記 ---
+        function initMap() {
+            map = L.map('map', {zoomControl: false}).setView([NCU_LAT, NCU_LNG], 15);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+            
+            // 中大中心點
+            L.marker([NCU_LAT, NCU_LNG], {
+                icon: L.divIcon({
+                    className:'', 
+                    html:'<div class="bg-green-700 text-white w-8 h-8 rounded-full flex items-center justify-center border-2 border-white font-bold text-xs shadow-md">NCU</div>'
+                })
+            }).addTo(map);
+
+            renderMarkers(myJsonData);
+        }
+
+        function renderMarkers(data) {
+            // 清除舊標記
+            mapMarkers.forEach(m => map.removeLayer(m));
+            mapMarkers = [];
+
+            data.forEach(item => {
+                const iconHtml = `<div class="marker-pin"><i class="fas fa-home"></i></div>`;
+                const customIcon = L.divIcon({ className: 'custom-div-icon', html: iconHtml, iconSize: [40, 40], iconAnchor: [20, 42] });
+                
+                const marker = L.marker([item.lat, item.lng], {icon: customIcon}).addTo(map);
+                marker.on('click', () => openModal(item));
+                mapMarkers.push(marker);
+            });
+        }
+
+        // --- 篩選功能 ---
+        function toggleFilter() {
+            document.getElementById('filter-menu').classList.toggle('hidden');
+        }
+
+        function filterByText(text) {
+            const result = myJsonData.filter(item => 
+                item.title.includes(text) || item.addr.includes(text)
+            );
+            renderMarkers(result);
+            renderList(result);
+        }
+
+        function filterType(type) {
+            const result = type === 'all' 
+                ? myJsonData 
+                : myJsonData.filter(item => item.type === type);
+            renderMarkers(result);
+            renderList(result); // 同步更新列表頁
+            toggleFilter(); // 關閉選單
+        }
+
+        // --- 列表渲染 (JSON 展示區) ---
+        function renderList(data) {
+            const container = document.getElementById('json-list-container');
+            container.innerHTML = '';
+            
+            data.forEach(item => {
+                container.innerHTML += createCardHtml(item);
+            });
+        }
+
+        function createCardHtml(item) {
+            return `
+                <div onclick="openModalById(${item.id})" class="bg-white p-3 rounded-xl shadow-sm border border-gray-100 flex gap-3 cursor-pointer">
+                    <img src="${item.img}" class="w-24 h-24 bg-gray-200 rounded-lg object-cover shrink-0">
+                    <div class="flex-1 flex flex-col justify-between py-1">
+                        <div>
+                            <h3 class="font-bold text-gray-800 line-clamp-1">${item.title}</h3>
+                            <p class="text-xs text-gray-500 mb-1">${item.addr}</p>
+                            <span class="text-[10px] bg-gray-100 px-1.5 py-0.5 rounded text-gray-500">${item.type}</span>
+                        </div>
+                        <div class="text-right">
+                            <span class="text-orange-600 font-bold">$${item.price}</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // --- 詳情頁與互動 ---
+        function openModalById(id) {
+            const item = myJsonData.find(d => d.id === id);
+            if(item) openModal(item);
+        }
+
+        function openModal(item) {
+            currentId = item.id;
+            const m = document.getElementById('detail-modal');
+            
+            document.getElementById('m-img').src = item.img;
+            document.getElementById('m-title').textContent = item.title;
+            document.getElementById('m-addr').querySelector('span').textContent = item.addr;
+            document.getElementById('m-type').textContent = item.type;
+            document.getElementById('m-price').textContent = `$${item.price}`;
+            
+            // 標籤
+            const tagsDiv = document.getElementById('m-tags');
+            tagsDiv.innerHTML = '';
+            item.tags.forEach(t => tagsDiv.innerHTML += `<span class="bg-gray-100 text-gray-600 text-xs px-2 py-1 rounded">${t}</span>`);
+
+            // 筆記
+            document.getElementById('m-note').value = notes[item.id] || '';
+
+            updateFavIcon();
+            m.classList.remove('modal-hidden');
+            m.classList.add('modal-visible');
+        }
+
+        function closeModal() {
+            const m = document.getElementById('detail-modal');
+            m.classList.remove('modal-visible');
+            m.classList.add('modal-hidden');
+        }
+
+        // --- 收藏 & 筆記 (LocalStorage) ---
+        function toggleFav() {
+            const idx = favorites.indexOf(currentId);
+            if(idx === -1) favorites.push(currentId);
+            else favorites.splice(idx, 1);
+            
+            localStorage.setItem('ncu_favs_json', JSON.stringify(favorites));
+            updateFavIcon();
+            updateFavList();
+        }
+
+        function updateFavIcon() {
+            const icon = document.getElementById('m-fav-icon');
+            if(favorites.includes(currentId)) {
+                icon.className = "fas fa-heart text-red-500";
+            } else {
+                icon.className = "far fa-heart text-gray-400";
+            }
+        }
+
+        function updateFavList() {
+            const container = document.getElementById('fav-list-container');
+            if(favorites.length === 0) {
+                container.innerHTML = '<p class="text-gray-400 text-center mt-10">暫無收藏</p>';
+                return;
+            }
+            container.innerHTML = '';
+            favorites.forEach(fid => {
+                const item = myJsonData.find(d => d.id === fid);
+                if(item) container.innerHTML += createCardHtml(item);
+            });
+        }
+
+        function saveNote() {
+            const val = document.getElementById('m-note').value;
+            notes[currentId] = val;
+            localStorage.setItem('ncu_notes', JSON.stringify(notes));
+            alert('筆記已儲存');
+        }
+
+        // --- 頁面切換 ---
+        function switchPage(pid) {
+            document.querySelectorAll('.page-section').forEach(el => el.classList.remove('page-active'));
+            document.getElementById('page-' + pid).classList.add('page-active');
+            
+            document.querySelectorAll('.nav-btn').forEach(b => {
+                b.classList.remove('text-orange-600');
+                b.classList.add('text-gray-400');
+            });
+            event.currentTarget.classList.remove('text-gray-400');
+            event.currentTarget.classList.add('text-orange-600');
+
+            if(pid === 'map') setTimeout(() => map.invalidateSize(), 200);
+        }
+    </script>
+</body>
+</html>
